@@ -29,7 +29,7 @@ Pistols and melee weapons keep ox_inventory's own animations. Launchers, minigun
 
 ![Four weapons on the back](docs/lineup.jpg)
 
-*All pictures and GIFs are taken in game.*
+*The showcase pictures and GIFs are taken in game. The banner at the top is a render.*
 
 ## Installation
 
