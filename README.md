@@ -29,7 +29,7 @@ Pistols and melee weapons keep ox_inventory's own animations. Launchers, minigun
 
 ![Four weapons on the back](docs/lineup.jpg)
 
-*Rendered with GTA's own models and the animations and positions from this resource.*
+*All pictures and GIFs are taken in game.*
 
 ## Installation
 
