@@ -2,7 +2,7 @@
 
 # shattered_sling
 
-Weapons on your back, chest and in your hand for ox_inventory. Made by [Shattered](https://www.shattered.se/).
+Weapons on your back, chest and in your hand for ox_inventory.
 Rifles hang on a 3D sling, a second rifle is carried in the left hand, and every draw, holster and swap has its own animation.
 
 ## Features
