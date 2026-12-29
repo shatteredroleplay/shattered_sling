@@ -21,13 +21,11 @@ Pistols and melee weapons keep ox_inventory's own animations. Launchers, minigun
 
 ## Showcase
 
-| Draw and holster | Switch weapons |
-| :---: | :---: |
-| ![Drawing a rifle from the back and holstering it](docs/draw.gif) | ![Switching directly between two rifles](docs/switch.gif) |
-| **Carry in the left hand** | **Take from the left hand and lower** |
-| ![Walking with a rifle in the left hand](docs/walk.gif) | ![Raising the carried rifle and lowering it again](docs/hand.gif) |
-| **SMG on the chest** | **Sling with attachments** |
-| ![Drawing an SMG from the chest and holstering it](docs/smg.gif) | ![Rifle with attachments on the back](docs/back.jpg) |
+| Draw and holster | Switch weapons | Carry in the left hand |
+| :---: | :---: | :---: |
+| <img src="docs/draw.gif" width="200" alt="Drawing a rifle from the back and holstering it"> | <img src="docs/switch.gif" width="200" alt="Switching directly between two rifles"> | <img src="docs/walk.gif" width="200" alt="Walking with a rifle in the left hand"> |
+| **Raise and lower** | **SMG on the chest** | **Sling with attachments** |
+| <img src="docs/hand.gif" width="200" alt="Raising the carried rifle and lowering it again"> | <img src="docs/smg.gif" width="200" alt="Drawing an SMG from the chest and holstering it"> | <img src="docs/attachments.jpg" width="200" alt="Rifle with attachments on the back"> |
 
 ![Four weapons on the back](docs/lineup.jpg)
 
