@@ -951,11 +951,14 @@ local function refresh(player, serverId, scan)
         body.carry, body.clip = nil, nil
     end
 
+    local near = not own and distance < sling.near
+    local enteredNear = near and not body.near
+
     body.player, body.own, body.sex = player, own, sex
-    body.near = not own and distance < sling.near
+    body.near = near
     body.level = distance < sling.walk.distance
 
-    local changed = moved
+    local changed = moved or enteredNear
     local key = guns.hand and guns.back and guns.hand.key .. '|' .. guns.back.key or nil
 
     if body.key ~= key then
@@ -985,7 +988,7 @@ local function refresh(player, serverId, scan)
         end
     end
 
-    if changed or body.near then
+    if changed then
         watch(body)
     end
 end
@@ -1084,7 +1087,9 @@ local function check(serverId, body, now)
         end
     end
 
-    if busy or body.near or (body.own and isDrawn()) then
+    -- Idle remote bodies use the background check interval. Once a transition
+    -- is detected, keep updating it every frame until it settles.
+    if busy or (body.own and isDrawn()) then
         watch(body)
     elseif body.frames > 0 then
         body.frames = body.frames - 1
