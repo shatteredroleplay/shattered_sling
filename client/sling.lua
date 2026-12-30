@@ -18,6 +18,7 @@ local carryRetry = 1000
 local carried = {}
 local measured = { m = {}, f = {} }
 local bodies = {}
+local watchedBodies = {}
 local watching = false
 local lastUsed = {}
 local previous = nil
@@ -100,6 +101,7 @@ local function dropBody(serverId)
     if not body then return end
 
     bodies[serverId] = nil
+    watchedBodies[body] = nil
 
     for _, spot in ipairs(spots) do
         dropSlot(body, spot)
@@ -515,8 +517,15 @@ local function fit(body, spot, gun, frame, bulk, strapped, moved)
     return true
 end
 
-local function getDistance(ped)
-    return #(GetEntityCoords(ped) - GetEntityCoords(PlayerPedId()))
+local function getDistance(ped, scan)
+    local origin = scan and scan.origin
+
+    if not origin then
+        origin = GetEntityCoords(PlayerPedId())
+        if scan then scan.origin = origin end
+    end
+
+    return #(GetEntityCoords(ped) - origin)
 end
 
 local function isDrawn()
@@ -907,7 +916,7 @@ local function isMoving(body)
     return body.walks or body.free or body.calm > 0.0 or body.loose > 0.0 or body.hold ~= (body.rests and 1.0 or 0.0)
 end
 
-local function refresh(player, serverId)
+local function refresh(player, serverId, scan)
     local guns = getCarried(serverId)
 
     if not guns then
@@ -917,7 +926,7 @@ local function refresh(player, serverId)
 
     local ped = GetPlayerPed(player)
     local own = player == PlayerId()
-    local distance = (ped == 0 and sling.distance) or (own and 0.0) or getDistance(ped)
+    local distance = (ped == 0 and sling.distance) or (own and 0.0) or getDistance(ped, scan)
 
     if distance >= sling.distance then
         dropBody(serverId)
@@ -927,7 +936,7 @@ local function refresh(player, serverId)
     local body = bodies[serverId]
 
     if not body then
-        body = { slots = {}, frames = 0, look = 0, seen = 0, nextBusy = 0, nextCarry = 0, nextAim = 0, calm = 0.0, loose = 0.0, hold = 0.0, turn = guns.turn, grip = 'move' }
+        body = { serverId = serverId, slots = {}, frames = 0, look = 0, seen = 0, nextBusy = 0, nextCarry = 0, nextAim = 0, calm = 0.0, loose = 0.0, hold = 0.0, turn = guns.turn, grip = 'move' }
         bodies[serverId] = body
     end
 
@@ -1081,12 +1090,13 @@ local function check(serverId, body, now)
         body.frames = body.frames - 1
     end
 
-    if isMoving(body) then
-        wake()
+    if isMoving(body) and not watchedBodies[body] then
+        wake(body)
     end
 end
 
-wake = function()
+wake = function(body)
+    watchedBodies[body] = true
     if watching then return end
 
     watching = true
@@ -1096,15 +1106,19 @@ wake = function()
             local now = GetGameTimer()
             local busy = false
 
-            for serverId, watched in pairs(bodies) do
+            for watched in pairs(watchedBodies) do
                 if watched.frames > 0 then
                     busy = true
-                    check(serverId, watched, now)
+                    check(watched.serverId, watched, now)
                 end
 
-                if isMoving(watched) then
+                if watchedBodies[watched] and isMoving(watched) then
                     busy = true
                     steady(watched, now)
+                end
+
+                if watched.frames == 0 and not isMoving(watched) then
+                    watchedBodies[watched] = nil
                 end
             end
 
@@ -1118,7 +1132,7 @@ end
 
 watch = function(body)
     body.frames = framesAfterChange
-    wake()
+    if not watchedBodies[body] then wake(body) end
 end
 
 local function getOrder(item, side)
@@ -1306,6 +1320,8 @@ CreateThread(function()
         scan = scan + 1
 
         for step = 1, checksPerScan do
+            local batch = {}
+
             for i = step, #players, checksPerScan do
                 local serverId = GetPlayerServerId(players[i])
 
@@ -1316,7 +1332,7 @@ CreateThread(function()
                         carried[serverId] = nil
                     end
 
-                    refresh(players[i], serverId)
+                    refresh(players[i], serverId, batch)
                 end
             end
 
