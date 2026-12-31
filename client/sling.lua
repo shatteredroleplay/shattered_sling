@@ -11,6 +11,7 @@ local unarmed = `WEAPON_UNARMED`
 local fullBodyAnim = `SCRIPT_TASK_PLAY_ANIM`
 local checkInterval = 100
 local checksPerScan = 10
+local checksPerNap = 5
 local scansPerReread = 10
 local framesAfterChange = 20
 local turnPatience = 600
@@ -33,6 +34,7 @@ local undo = nil
 local handItem = nil
 local turn = 0
 local published = nil
+local hasGuns = false
 local frameAt, frameTime, zoomed = nil, 0.0, false
 
 local leftClips = {
@@ -1146,7 +1148,9 @@ local function check(serverId, body, now)
 
     -- Idle remote bodies use the background check interval. Once a transition
     -- is detected, keep updating it every frame until it settles.
-    if busy or (body.own and isDrawn()) then
+    if held and not busy then
+        body.frames = math.max(body.frames - 1, 0)
+    elseif busy or (body.own and isDrawn()) then
         watch(body)
     elseif body.frames > 0 then
         body.frames = body.frames - 1
@@ -1256,8 +1260,9 @@ local function publish()
     local key = table.concat(keys, ',')
     if key == published then return end
 
-    published = key
-    LocalPlayer.state:set('sling', next(guns) and guns or nil, true)
+    published, hasGuns = key, next(guns) ~= nil
+    UpdateSlingHidden()
+    LocalPlayer.state:set('sling', hasGuns and guns or nil, true)
 
     for spot in pairs(items) do
         RequestAnimDict(Config.pullouts[spot].dict)
@@ -1271,13 +1276,17 @@ local function publish()
     end
 end
 
+HasSling = function ()
+    return hasGuns
+end
+
 IsSlingCarried = function (itemId)
     return handItem ~= nil and handItem == itemId
 end
 
 UpdateSling = function (settle)
     local body, serverId = getOwnBody()
-    if not body or not body.slots.hand then return end
+    if not body then return end
 
     local now = GetGameTimer()
 
@@ -1372,6 +1381,20 @@ for _, name in ipairs({ 'sling', 'slingHidden' }) do
     end)
 end
 
+local function canNap()
+    if Inventory.weaponEquipped then return false end
+
+    for _, body in pairs(bodies) do
+        if not body.own or body.slots.hand then return false end
+
+        for _, slot in pairs(body.slots) do
+            if slot.wantedGun or slot.wantedStrap then return false end
+        end
+    end
+
+    return true
+end
+
 CreateThread(function()
     local scan = 0
 
@@ -1379,9 +1402,11 @@ CreateThread(function()
         local players = GetActivePlayers()
         local active = {}
 
+        local step = 1
+
         scan = scan + 1
 
-        for step = 1, checksPerScan do
+        while step <= checksPerScan do
             local batch = {}
 
             for i = step, #players, checksPerScan do
@@ -1406,7 +1431,10 @@ CreateThread(function()
                 end
             end
 
-            Wait(checkInterval)
+            local checks = step >= #players and canNap() and checksPerNap or 1
+
+            Wait(checks * checkInterval)
+            step = step + checks
         end
 
         for serverId in pairs(carried) do

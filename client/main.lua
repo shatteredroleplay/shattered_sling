@@ -21,6 +21,14 @@ AddEventHandler('onResourceStop', function (resource)
     LocalPlayer.state:set('slingHidden', nil, true)
 end)
 
+UpdateSlingHidden = function ()
+    local state = isHidden(PlayerPedId())
+    if state == hidden then return end
+
+    hidden = state
+    LocalPlayer.state:set('slingHidden', state or nil, true)
+end
+
 CreateThread(function ()
     if LocalPlayer.state.isLoggedIn then
         RefreshItems()
@@ -33,13 +41,7 @@ CreateThread(function ()
     end
 
     while true do
-        local state = isHidden(PlayerPedId())
-
-        if state ~= hidden then
-            hidden = state
-            LocalPlayer.state:set('slingHidden', state or nil, true)
-        end
-
-        Wait(100)
+        UpdateSlingHidden()
+        Wait(HasSling() and 100 or 500)
     end
 end)
