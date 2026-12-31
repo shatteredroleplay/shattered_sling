@@ -57,8 +57,10 @@ for _, clip in pairs(poses) do
 end
 
 if sidearm then
-    for _, clip in ipairs({ sidearm.clip, sidearm.holster.clip }) do
-        leftClips[#leftClips + 1], poseClips[clip] = clip, true
+    for _, anim in ipairs({ sidearm, sidearm.holster }) do
+        for _, played in pairs({ anim, anim.moving, anim.running }) do
+            leftClips[#leftClips + 1], poseClips[played.clip] = played.clip, true
+        end
     end
 end
 
@@ -247,6 +249,14 @@ local grips = { move = getGrip(sling.left, noOffset), palm = getGrip(sling.left.
 local leftAxes = grips.move
 local leftPos = vec3(dot(sling.left.pos, leftAxes.along), dot(sling.left.pos, leftAxes.side), dot(sling.left.pos, leftAxes.up))
 
+local tuck = nil
+
+if sling.tuck then
+    local along, side, up = getAxes(sling.tuck.rot)
+
+    tuck = { time = sling.tuck.time, pos = sling.tuck.pos, rot = sling.tuck.rot, along = along, side = side, up = up }
+end
+
 local function getPosition(frame, offset, bulk)
     local along, inward, up = getAxes(frame.rot)
     local push = math.max(0.0, bulk / 100 - math.abs(frame.pos.y))
@@ -360,6 +370,43 @@ local function getHold(body, slot)
     return leftPos + slot.left + (slot.carry - slot.left) * ease(body.hold)
 end
 
+local function getInHand(body, slot)
+    local ped, grip, offset = body.ped, grips[body.grip], getHold(body, slot)
+    local hx, hy, hz = getAxes(GetEntityBoneRotation(ped, body.left[body.grip]))
+    local tx, ty, tz = getAxes(GetEntityBoneRotation(ped, body.bone))
+    local pivot = grip.pivot + grip.along * offset.x + grip.side * offset.y + grip.up * offset.z
+    local apart = GetPedBoneCoords(ped, grip.bone, 0.0, 0.0, 0.0) - GetPedBoneCoords(ped, sling.bone, 0.0, 0.0, 0.0)
+
+    local function toTorso(v, from)
+        local world = hx * v.x + hy * v.y + hz * v.z + from
+
+        return vec3(dot(world, tx), dot(world, ty), dot(world, tz))
+    end
+
+    return { pos = toTorso(pivot, apart), along = toTorso(grip.along, noOffset), up = toTorso(grip.up, noOffset) }
+end
+
+local function placeTucked(body, slot)
+    if body.tuck == 1.0 then
+        attach(slot.gun[1], body.ped, body.bone, tuck.pos, tuck.rot)
+        return
+    end
+
+    local from = body.tuckFrom or getInHand(body, slot)
+
+    body.tuckFrom = body.reloading and from or nil
+
+    local done = ease(body.tuck)
+    local along = unit(from.along + (tuck.along - from.along) * done, tuck.along)
+    local side = unit(cross(from.up + (tuck.up - from.up) * done, along), tuck.side)
+    local up = cross(along, side)
+
+    attach(
+        slot.gun[1], body.ped, body.bone, from.pos + (tuck.pos - from.pos) * done,
+        vec3(asin(max(-1.0, min(side.z, 1.0))) * degrees, atan(-along.z, up.z) * degrees, atan(-side.x, side.y) * degrees)
+    )
+end
+
 local function place(body, slot, since)
     local object = slot.gun[1]
     if not object then return end
@@ -370,6 +417,8 @@ local function place(body, slot, since)
 
     if spot == 'right' then
         attach(object, body.ped, body.hand, slot.hand, sling.hand.rot)
+    elseif spot == 'left' and body.tuck > 0.0 then
+        placeTucked(body, slot)
     elseif spot == 'left' then
         local grip = grips[body.grip]
 
@@ -853,10 +902,10 @@ local function chooseAim(body, slot, origin, x, y, z, forward)
     body.aim = body.turned or natural
 end
 
-local function approach(amount, wanted, passed)
+local function approach(amount, wanted, passed, time)
     if amount == (wanted and 1.0 or 0.0) then return amount end
 
-    local step = passed / sling.walk.blend
+    local step = passed / (time or sling.walk.blend)
 
     return wanted and math.min(amount + step, 1.0) or math.max(amount - step, 0.0)
 end
@@ -882,7 +931,7 @@ local function steady(body, now)
     local slot = (hand and hand.place == 'left' and hand) or (back and back.place == 'left' and back)
 
     if not slot or not slot.gun[1] then
-        body.loose, body.hold = 0.0, body.rests and 1.0 or 0.0
+        body.loose, body.hold, body.tuck = 0.0, body.rests and 1.0 or 0.0, body.reloading and 1.0 or 0.0
         return
     end
 
@@ -909,7 +958,11 @@ local function steady(body, now)
         body.hold = approach(body.hold, body.rests, passed)
     end
 
-    if body.loose == 0.0 then
+    if body.tuck ~= (body.reloading and 1.0 or 0.0) then
+        body.tuck = approach(body.tuck, body.reloading, passed or getFrameTime(now), tuck.time)
+    end
+
+    if body.loose == 0.0 or body.tuck > 0.0 then
         place(body, slot)
         return
     end
@@ -986,7 +1039,7 @@ local function carry(body, now)
 
     body.nextCarry = now + checkInterval
 
-    if body.busy or (Inventory.weaponEquipped and not isSidearmDrawn()) or isPerforming(ped) then
+    if body.busy or body.reloading or (Inventory.weaponEquipped and not isSidearmDrawn()) or isPerforming(ped) then
         stopCarry(body)
         return
     end
@@ -1015,14 +1068,14 @@ local function carry(body, now)
         return
     end
 
-    TaskPlayAnim(ped, dict, clip, 4.0, 4.0, -1, 33, 0.0, false, 2, false)
+    TaskPlayAnim(ped, dict, clip, 3.0, 1.0, -1, 33, 0.0, false, 2, false)
     body.carry, body.carryStart = clip, now
 end
 
 local watch, wake
 
 local function isMoving(body)
-    return body.free or body.loose > 0.0 or body.hold ~= (body.rests and 1.0 or 0.0)
+    return body.free or body.loose > 0.0 or body.tuck ~= (body.reloading and 1.0 or 0.0) or body.hold ~= (body.rests and 1.0 or 0.0)
 end
 
 local function getPace(distance)
@@ -1051,7 +1104,7 @@ local function refresh(player, serverId, scan)
     local body = bodies[serverId]
 
     if not body then
-        body = { serverId = serverId, slots = {}, frames = 0, look = 0, seen = 0, nextBusy = 0, nextCarry = 0, nextAim = 0, nextSteady = 0, loose = 0.0, hold = 0.0, turn = guns.turn, grip = 'move' }
+        body = { serverId = serverId, slots = {}, frames = 0, look = 0, seen = 0, nextBusy = 0, nextCarry = 0, nextAim = 0, nextSteady = 0, loose = 0.0, hold = 0.0, tuck = 0.0, reloading = false, turn = guns.turn, grip = 'move' }
         bodies[serverId] = body
     end
 
@@ -1136,9 +1189,17 @@ local function check(serverId, body, now)
             body.busy, body.nextBusy = isBusy(ped), now + body.pace.busy
         end
 
+        local reloading = tuck ~= nil and not body.busy and hand.place == 'left' and hand.gun[1] ~= nil and isOneHanded(selected) and IsPedReloading(ped)
+
+        if body.reloading ~= reloading then
+            body.reloading, body.tuckFrom, body.nextCarry = reloading, nil, 0
+        end
+
         if body.own then
             carry(body, now)
         end
+    else
+        body.reloading, body.tuck = false, 0.0
     end
 
     if body.turnUntil and held and hand.hash == selected and back.hash ~= selected then
@@ -1156,7 +1217,7 @@ local function check(serverId, body, now)
         carriedNow = isCarried(body, selected)
     end
 
-    if not carriedNow or busy then
+    if not carriedNow or busy or body.reloading or body.tuck > 0.0 then
         body.seen = now
     end
 

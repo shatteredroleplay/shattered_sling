@@ -8,6 +8,7 @@ Config.sling = {
         bone = 60309, pos = vec3(-0.0164, -0.1952, 0.2423), rot = vec3(-38.58, 64.43, 95.83),
         palm = { bone = 18905, pos = vec3(0.0667, -0.0405, -0.0559), rot = vec3(-90.00, -113.89, -53.89) },
     },
+    tuck = { time = 0.22, pos = vec3(0.0165, 0.0820, 0.1672), rot = vec3(82.69, -47.35, 147.29) },
     walk = { steady = 0.8, blend = 0.25, distance = 50.0, aim = { m = vec3(0.04, 1.0, 0.3), f = vec3(0.16, 1.0, 0.3) } },
     free = {
         directions = 20, smooth = 0.15, allowed = 0.02, stay = 0.03, turn = 0.02,

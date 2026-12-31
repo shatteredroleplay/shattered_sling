@@ -19,9 +19,10 @@ local function loadAnim(dict)
 end
 
 local function playAnim(ped, dict, anim)
-    local played = anim.moving and not IsPedStill(ped) and anim.moving or anim
+    local moved = not IsPedStill(ped) and (not IsPedWalking(ped) and anim.running or anim.moving)
+    local played = moved or anim
 
-    TaskPlayAnim(ped, dict, played.clip, anim.blend or 4.0, 2.5, played.time, 48, 0.0, false, 2, false)
+    TaskPlayAnim(ped, dict, played.clip, anim.blend or 4.0, anim.fade or 2.5, played.time, anim.flag or 48, 0.0, false, 2, false)
 
     return played
 end
