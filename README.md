@@ -166,7 +166,7 @@ The main options in `shared/sling.lua` are:
 | Option | What it does |
 | --- | --- |
 | `carry` | Carry the second rifle in the left hand. Set to `false` to only show the one on the back |
-| `walk.aim` | Direction of the barrel while walking, for male (`m`) and female (`f`) peds. A higher last number points it further up |
+| `walk.aim` | Preferred direction of the barrel when the rifle is held without the carry pose, for male (`m`) and female (`f`) peds. A higher last number points it further up |
 | `distance` | How far away other players' weapons are shown, in meters |
 | `fade` | How fast the strap fades in and out, in milliseconds |
 | `clothes` | How far out the strap sits for each piece of clothing |
