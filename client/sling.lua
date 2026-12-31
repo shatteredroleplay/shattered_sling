@@ -15,6 +15,13 @@ local scansPerReread = 10
 local framesAfterChange = 20
 local turnPatience = 600
 local carryRetry = 1000
+local zoomedFov = 35.0
+local paces = {
+    { within = 15.0, steady = 0, busy = 100, aim = 100 },
+    { within = 25.0, steady = 0, busy = 200, aim = 200 },
+    { within = 40.0, steady = 25, busy = 200, aim = 200 },
+    { within = math.huge, steady = 45, busy = 300, aim = 300, far = true },
+}
 local carried = {}
 local measured = { m = {}, f = {} }
 local bodies = {}
@@ -26,6 +33,7 @@ local undo = nil
 local handItem = nil
 local turn = 0
 local published = nil
+local frameAt, frameTime, zoomed = nil, 0.0, false
 
 local leftClips = {
     poses.idle, poses.walk, poses.run, poses.crouch,
@@ -345,6 +353,8 @@ local function place(body, slot, since)
     if not object then return end
 
     local spot = slot.place
+
+    body.nextSteady = 0
 
     if spot == 'right' then
         attach(object, body.ped, body.hand, slot.hand, sling.hand.rot)
@@ -697,9 +707,9 @@ local function toWorld(forward, v)
     return vec3(forward.x * v.y + forward.y * v.x, forward.y * v.y - forward.x * v.x, v.z)
 end
 
-local function getGap(start, line, part)
+local function getGap(start, line, a, part)
     local apart, other = start - part.start, part.line
-    local a, b, c = dot(line, line), dot(line, other), part.length
+    local b, c = dot(line, other), part.length
     local d, e = dot(line, apart), dot(other, apart)
     local spread = a * c - b * b
     local s = spread > 0.000001 and math.max(0.0, math.min((b * e - c * d) / spread, 1.0)) or 0.5
@@ -713,19 +723,35 @@ local function getGap(start, line, part)
     return #(apart + line * s - other * t)
 end
 
-local function getClash(space, barrel)
+local function getClash(space, barrel, clash, limit)
     local free, offset = sling.free, space.offset
     local side = unit(cross(space.up, barrel), noOffset)
     local up = cross(barrel, side)
     local start = space.hand + barrel * (offset.x - free.stock) + side * offset.y + up * offset.z
     local line = barrel * (free.stock + free.muzzle) + up * free.rise
-    local clash = math.max(0.0, space.floor - start.z) + math.max(0.0, space.floor - start.z - line.z)
 
-    for _, part in ipairs(space.parts) do
-        clash = clash + math.max(0.0, part.radius - getGap(start, line, part))
+    clash = clash + math.max(0.0, space.floor - start.z) + math.max(0.0, space.floor - start.z - line.z)
+
+    local length = dot(line, line)
+    local middle, reach = start + line * 0.5, math.sqrt(length) * 0.5
+
+    for i = 1, #space.parts do
+        if clash >= limit then return clash end
+
+        local part = space.parts[i]
+
+        if #(middle - part.middle) < reach + part.reach then
+            clash = clash + math.max(0.0, part.radius - getGap(start, line, length, part))
+        end
     end
 
     return clash
+end
+
+local space = { coords = {}, parts = {}, floor = sling.free.floor }
+
+for i = 1, #sling.free.parts do
+    space.parts[i] = {}
 end
 
 local function getSpace(body, slot, origin, x, y, z, forward)
@@ -733,7 +759,7 @@ local function getSpace(body, slot, origin, x, y, z, forward)
     local pivot, up = grip.pivot, grip.up
     local centre = GetEntityCoords(ped)
     local hand = toPed(forward, origin + x * pivot.x + y * pivot.y + z * pivot.z - centre)
-    local coords, parts = {}, {}
+    local coords, parts = space.coords, space.parts
 
     up = toPed(forward, x * up.x + y * up.y + z * up.z)
 
@@ -747,16 +773,18 @@ local function getSpace(body, slot, origin, x, y, z, forward)
         local length = math.max(dot(line, line), 0.000001)
         local near = start + line * math.max(0.0, math.min(dot(hand - start, line) / length, 1.0))
 
-        parts[i] = { start = start, line = line, length = length, radius = math.min(part.radius, #(hand - near)) }
+        local known = parts[i]
+
+        known.start, known.line, known.length = start, line, length
+        known.radius = math.min(part.radius, #(hand - near))
+        known.middle, known.reach = start + line * 0.5, math.sqrt(length) * 0.5 + known.radius
     end
 
-    return {
-        hand = hand, coords = coords, parts = parts, offset = getHold(body, slot), floor = free.floor,
-        up = up + (upward - up) * sling.walk.steady,
-    }
+    space.hand, space.offset = hand, getHold(body, slot)
+    space.up = up + (upward - up) * sling.walk.steady
 end
 
-local function getNatural(body, space, along)
+local function getNatural(body, along)
     local hand, coords, aim = space.hand, space.coords, sling.walk.aim[body.sex]
     local spine = unit(coords.chest - coords.pelvis, upward)
     local out = hand - coords.pelvis
@@ -773,9 +801,11 @@ end
 
 local function chooseAim(body, slot, origin, x, y, z, forward)
     local free, along, turned = sling.free, grips.palm.along, body.turned
-    local space = getSpace(body, slot, origin, x, y, z, forward)
-    local natural = getNatural(body, space, toPed(forward, x * along.x + y * along.y + z * along.z))
-    local lowest = getClash(space, natural)
+
+    getSpace(body, slot, origin, x, y, z, forward)
+
+    local natural = getNatural(body, toPed(forward, x * along.x + y * along.y + z * along.z))
+    local lowest = getClash(space, natural, 0.0, math.huge)
 
     body.turned = nil
 
@@ -786,7 +816,7 @@ local function chooseAim(body, slot, origin, x, y, z, forward)
             local clash = free.turn * math.acos(math.max(-1.0, math.min(dot(direction, natural), 1.0))) + (direction == turned and 0.0 or free.stay)
 
             if clash < lowest then
-                clash = clash + getClash(space, direction)
+                clash = getClash(space, direction, clash, lowest)
             end
 
             if clash < lowest then
@@ -798,12 +828,20 @@ local function chooseAim(body, slot, origin, x, y, z, forward)
     body.aim = body.turned or natural
 end
 
-local function approach(amount, wanted)
+local function approach(amount, wanted, passed)
     if amount == (wanted and 1.0 or 0.0) then return amount end
 
-    local step = GetFrameTime() / sling.walk.blend
+    local step = passed / sling.walk.blend
 
     return wanted and math.min(amount + step, 1.0) or math.max(amount - step, 0.0)
+end
+
+local function getFrameTime(now)
+    if frameAt ~= now then
+        frameAt, frameTime, zoomed = now, GetFrameTime(), GetFinalRenderedCamFov() < zoomedFov
+    end
+
+    return frameTime
 end
 
 local function steady(body, now)
@@ -815,17 +853,28 @@ local function steady(body, now)
         return
     end
 
+    local passed = (body.passed or 0.0) + getFrameTime(now)
+
+    if now < body.nextSteady and not zoomed then
+        body.passed = passed
+        return
+    end
+
+    body.passed, body.nextSteady = 0.0, now + body.pace.steady
+
     if body.loose == 0.0 then
         body.barrel, body.turned, body.nextAim = nil, nil, 0
     end
 
-    body.calm, body.loose = approach(body.calm, body.walks), approach(body.loose, body.free)
-    body.hold = approach(body.hold, body.rests)
+    body.calm, body.loose = approach(body.calm, body.walks, passed), approach(body.loose, body.free, passed)
+    body.hold = approach(body.hold, body.rests, passed)
 
     if body.calm == 0.0 and body.loose == 0.0 then
         place(body, slot)
         return
     end
+
+    if not body.own and not IsEntityOnScreen(body.ped) then return end
 
     local grip = grips[body.grip]
     local ped, bone = body.ped, grip.bone
@@ -842,7 +891,7 @@ local function steady(body, now)
     local along = grip.along + (vec3(dot(barrel, x), dot(barrel, y), dot(barrel, z)) - grip.along) * amount
 
     if body.free and now >= body.nextAim then
-        body.nextAim = now + checkInterval
+        body.nextAim = now + body.pace.aim + body.serverId % 5 * 4
         chooseAim(body, slot, origin, x, y, z, forward)
         body.barrel = body.barrel or body.aim
     end
@@ -850,7 +899,7 @@ local function steady(body, now)
     if body.barrel then
         local share = ease(body.loose)
 
-        body.barrel = unit(body.barrel + (body.aim - body.barrel) * (1.0 - math.exp(-GetFrameTime() / sling.free.smooth)), body.aim)
+        body.barrel = unit(body.barrel + (body.aim - body.barrel) * (1.0 - math.exp(-passed / sling.free.smooth)), body.aim)
         barrel = toWorld(forward, body.barrel)
         along = along / #along
         along = unit(along + (vec3(dot(barrel, x), dot(barrel, y), dot(barrel, z)) - along) * share, along)
@@ -916,6 +965,12 @@ local function isMoving(body)
     return body.walks or body.free or body.calm > 0.0 or body.loose > 0.0 or body.hold ~= (body.rests and 1.0 or 0.0)
 end
 
+local function getPace(distance)
+    for _, pace in ipairs(paces) do
+        if distance < pace.within then return pace end
+    end
+end
+
 local function refresh(player, serverId, scan)
     local guns = getCarried(serverId)
 
@@ -936,7 +991,7 @@ local function refresh(player, serverId, scan)
     local body = bodies[serverId]
 
     if not body then
-        body = { serverId = serverId, slots = {}, frames = 0, look = 0, seen = 0, nextBusy = 0, nextCarry = 0, nextAim = 0, calm = 0.0, loose = 0.0, hold = 0.0, turn = guns.turn, grip = 'move' }
+        body = { serverId = serverId, slots = {}, frames = 0, look = 0, seen = 0, nextBusy = 0, nextCarry = 0, nextAim = 0, nextSteady = 0, calm = 0.0, loose = 0.0, hold = 0.0, turn = guns.turn, grip = 'move' }
         bodies[serverId] = body
     end
 
@@ -957,6 +1012,8 @@ local function refresh(player, serverId, scan)
     body.player, body.own, body.sex = player, own, sex
     body.near = near
     body.level = distance < sling.walk.distance
+    body.pace = getPace(distance)
+    body.far = body.pace.far
 
     local changed = moved or enteredNear
     local key = guns.hand and guns.back and guns.hand.key .. '|' .. guns.back.key or nil
@@ -1014,7 +1071,7 @@ local function check(serverId, body, now)
 
     if hand then
         if now >= body.nextBusy then
-            body.busy, body.nextBusy = isBusy(ped), now + checkInterval
+            body.busy, body.nextBusy = isBusy(ped), now + body.pace.busy
         end
 
         if body.own then
@@ -1344,7 +1401,7 @@ CreateThread(function()
             local now = GetGameTimer()
 
             for serverId, body in pairs(bodies) do
-                if body.frames == 0 then
+                if body.frames == 0 and (not body.far or (step + serverId) % 2 == 0) then
                     check(serverId, body, now)
                 end
             end
