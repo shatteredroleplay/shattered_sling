@@ -1,5 +1,6 @@
 local forced = {}
 local hidden = false
+local watching = false
 
 local function isHidden(ped)
     if next(forced) or GetEntityAlpha(ped) == 0 then return true end
@@ -21,12 +22,29 @@ AddEventHandler('onResourceStop', function (resource)
     LocalPlayer.state:set('slingHidden', nil, true)
 end)
 
-UpdateSlingHidden = function ()
+local function updateHidden()
     local state = isHidden(PlayerPedId())
     if state == hidden then return end
 
     hidden = state
     LocalPlayer.state:set('slingHidden', state or nil, true)
+end
+
+WatchSlingHidden = function ()
+    updateHidden()
+
+    if watching or not HasSling() then return end
+
+    watching = true
+
+    CreateThread(function ()
+        while HasSling() do
+            Wait(100)
+            updateHidden()
+        end
+
+        watching = false
+    end)
 end
 
 CreateThread(function ()
@@ -38,10 +56,5 @@ CreateThread(function ()
         if weapon then
             TriggerEvent('ox_inventory:currentWeapon', weapon)
         end
-    end
-
-    while true do
-        UpdateSlingHidden()
-        Wait(HasSling() and 100 or 500)
     end
 end)

@@ -1125,6 +1125,7 @@ local function check(serverId, body, now)
             local where, since = getPlace(body, spot, slot)
 
             build(body, slot)
+            busy = busy or (body.own and (slot.wantedGun or slot.wantedStrap) ~= nil)
 
             if slot.place ~= where or since or slot.swinging or (where == 'left' and slot.grip ~= body.grip) then
                 slot.place, slot.grip, slot.swinging = where, body.grip, since ~= nil
@@ -1261,7 +1262,7 @@ local function publish()
     if key == published then return end
 
     published, hasGuns = key, next(guns) ~= nil
-    UpdateSlingHidden()
+    WatchSlingHidden()
     LocalPlayer.state:set('sling', hasGuns and guns or nil, true)
 
     for spot in pairs(items) do
@@ -1431,7 +1432,11 @@ CreateThread(function()
                 end
             end
 
-            local checks = step >= #players and canNap() and checksPerNap or 1
+            local checks = 1
+
+            if step >= #players and canNap() then
+                checks = next(bodies) and checksPerNap or checksPerScan - step + 1
+            end
 
             Wait(checks * checkInterval)
             step = step + checks
