@@ -11,7 +11,9 @@ local unarmed = `WEAPON_UNARMED`
 local fullBodyAnim = `SCRIPT_TASK_PLAY_ANIM`
 local checkInterval = 100
 local checksPerScan = 10
-local checksPerNap = 5
+local checksPerNap = 4
+local checksWhileDrawn = 2
+local hiddenInterval = 150
 local scansPerReread = 10
 local framesAfterChange = 20
 local turnPatience = 600
@@ -35,7 +37,10 @@ local handItem = nil
 local turn = 0
 local published = nil
 local hasGuns = false
-local frameAt, frameTime, zoomed = nil, 0.0, false
+local frameAt, frameTime = nil, 0.0
+local zoomAt, zoomed = nil, false
+local nextHidden = 0
+local sin, cos, sqrt, asin, atan, min, max, degrees = math.sin, math.cos, math.sqrt, math.asin, math.atan, math.min, math.max, 180.0 / math.pi
 
 local leftClips = {
     poses.idle, poses.walk, poses.run, poses.crouch,
@@ -343,13 +348,6 @@ local function getHold(body, slot)
     return leftPos + slot.left + (slot.carry - slot.left) * ease(body.hold)
 end
 
-local function holdLeft(body, slot, along, side, up, rot)
-    local offset = getHold(body, slot)
-    local pos = grips[body.grip].pivot + along * offset.x + side * offset.y + up * offset.z
-
-    attach(slot.gun[1], body.ped, body.left[body.grip], pos, rot)
-end
-
 local function place(body, slot, since)
     local object = slot.gun[1]
     if not object then return end
@@ -363,7 +361,9 @@ local function place(body, slot, since)
     elseif spot == 'left' then
         local grip = grips[body.grip]
 
-        holdLeft(body, slot, grip.along, grip.side, grip.up, grip.rot)
+        local offset = getHold(body, slot)
+
+        attach(object, body.ped, body.left[body.grip], grip.pivot + grip.along * offset.x + grip.side * offset.y + grip.up * offset.z, grip.rot)
     elseif since then
         local swing = body.move.clip.swing
         local along, side, up = getAxes(swing.rot)
@@ -492,6 +492,7 @@ local function fit(body, spot, gun, frame, bulk, strapped, moved)
     slot.hand = gun.weapon.hand
     slot.left = gun.weapon.left or noOffset
     slot.carry = gun.weapon.carry or slot.left
+    slot.offsetHold = nil
 
     if slot.gunKey ~= gun.key or (slot.gun[1] and not DoesEntityExist(slot.gun[1])) then
         slot.gunKey = gun.key
@@ -696,9 +697,10 @@ end
 
 local function getPose(ped)
     if GetPedMovementClipset(ped) & 0xFFFFFFFF == sling.crouched & 0xFFFFFFFF then return poses.crouch end
-    if IsPedRunning(ped) or IsPedSprinting(ped) then return poses.run end
+    if IsPedStill(ped) then return poses.idle end
+    if IsPedWalking(ped) then return poses.walk end
 
-    return IsPedWalking(ped) and poses.walk or poses.idle
+    return (IsPedRunning(ped) or IsPedSprinting(ped)) and poses.run or poses.idle
 end
 
 local function toPed(forward, v)
@@ -840,10 +842,18 @@ end
 
 local function getFrameTime(now)
     if frameAt ~= now then
-        frameAt, frameTime, zoomed = now, GetFrameTime(), GetFinalRenderedCamFov() < zoomedFov
+        frameAt, frameTime = now, GetFrameTime()
     end
 
     return frameTime
+end
+
+local function isZoomed(now)
+    if zoomAt ~= now then
+        zoomAt, zoomed = now, GetFinalRenderedCamFov() < zoomedFov
+    end
+
+    return zoomed
 end
 
 local function steady(body, now)
@@ -855,70 +865,109 @@ local function steady(body, now)
         return
     end
 
-    local passed = (body.passed or 0.0) + getFrameTime(now)
+    local pace, passed = body.pace.steady, nil
 
-    if now < body.nextSteady and not zoomed then
-        body.passed = passed
-        return
+    if pace > 0 then
+        passed = (body.passed or 0.0) + getFrameTime(now)
+
+        if now < body.nextSteady and not isZoomed(now) then
+            body.passed = passed
+            return
+        end
+
+        body.passed, body.nextSteady = 0.0, now + pace
     end
-
-    body.passed, body.nextSteady = 0.0, now + body.pace.steady
 
     if body.loose == 0.0 then
         body.barrel, body.turned, body.nextAim = nil, nil, 0
     end
 
-    body.calm, body.loose = approach(body.calm, body.walks, passed), approach(body.loose, body.free, passed)
-    body.hold = approach(body.hold, body.rests, passed)
+    if body.free or body.loose ~= 0.0 or body.calm ~= (body.walks and 1.0 or 0.0) or body.hold ~= (body.rests and 1.0 or 0.0) then
+        passed = passed or getFrameTime(now)
+        body.calm, body.loose = approach(body.calm, body.walks, passed), approach(body.loose, body.free, passed)
+        body.hold = approach(body.hold, body.rests, passed)
+    end
 
     if body.calm == 0.0 and body.loose == 0.0 then
         place(body, slot)
         return
     end
 
-    if not body.own and not IsEntityOnScreen(body.ped) then return end
+    local ped = body.ped
+
+    if not body.own and not IsEntityOnScreen(ped) then return end
 
     local grip = grips[body.grip]
-    local ped, bone = body.ped, grip.bone
-    local origin = GetPedBoneCoords(ped, bone, 0.0, 0.0, 0.0)
-    local x = GetPedBoneCoords(ped, bone, 1.0, 0.0, 0.0) - origin
-    local y = GetPedBoneCoords(ped, bone, 0.0, 1.0, 0.0) - origin
-    local z = cross(x, y)
-    local forward = GetEntityForwardVector(ped)
-    local barrel = toWorld(forward, sling.walk.aim[body.sex])
-    local amount = sling.walk.steady * ease(body.calm)
-
-    barrel = barrel / #barrel
-
-    local along = grip.along + (vec3(dot(barrel, x), dot(barrel, y), dot(barrel, z)) - grip.along) * amount
+    local bone, gripAlong, gripUp, pivot = grip.bone, grip.along, grip.up, grip.pivot
+    local rot, forward = GetEntityBoneRotation(ped, body.left[body.grip]), GetEntityForwardVector(ped)
+    local pitch, roll, yaw = rot.x / degrees, rot.y / degrees, rot.z / degrees
+    local ps, pc, rs, rc, ys, yc = sin(pitch), cos(pitch), sin(roll), cos(roll), sin(yaw), cos(yaw)
+    local xz, zz = -pc * rs, pc * rc
+    local aim, fx, fy = sling.walk.aim[body.sex], forward.x, forward.y
+    local bx, by, bz = fx * aim.y + fy * aim.x, fy * aim.y - fx * aim.x, aim.z
+    local length = sqrt(bx * bx + by * by + bz * bz)
+    local calm = body.calm
+    local amount = sling.walk.steady * calm * calm * (3.0 - 2.0 * calm)
+    local keep, share = 1.0 - amount, amount / length
+    local across, ahead = bx * yc + by * ys, by * yc - bx * ys
+    local rise = bz * pc - ahead * ps
+    local ax = gripAlong.x * keep + (across * rc - rise * rs) * share
+    local ay = gripAlong.y * keep + (ahead * pc + bz * ps) * share
+    local az = gripAlong.z * keep + (across * rs + rise * rc) * share
 
     if body.free and now >= body.nextAim then
+        local x, y, z = getAxes(rot)
+
         body.nextAim = now + body.pace.aim + body.serverId % 5 * 4
-        chooseAim(body, slot, origin, x, y, z, forward)
+        chooseAim(body, slot, GetPedBoneCoords(ped, bone, 0.0, 0.0, 0.0), x, y, z, forward)
         body.barrel = body.barrel or body.aim
     end
 
     if body.barrel then
-        local share = ease(body.loose)
+        local loose = ease(body.loose)
+        local along = vec3(ax, ay, az)
 
         body.barrel = unit(body.barrel + (body.aim - body.barrel) * (1.0 - math.exp(-passed / sling.free.smooth)), body.aim)
-        barrel = toWorld(forward, body.barrel)
+
+        local barrel = toWorld(forward, body.barrel)
+
         along = along / #along
-        along = unit(along + (vec3(dot(barrel, x), dot(barrel, y), dot(barrel, z)) - along) * share, along)
-        amount = amount + (sling.walk.steady - amount) * share
+        across, ahead = barrel.x * yc + barrel.y * ys, barrel.y * yc - barrel.x * ys
+        rise = barrel.z * pc - ahead * ps
+        along = unit(along + (vec3(across * rc - rise * rs, ahead * pc + barrel.z * ps, across * rs + rise * rc) - along) * loose, along)
+        ax, ay, az = along.x, along.y, along.z
+        amount = amount + (sling.walk.steady - amount) * loose
+        keep = 1.0 - amount
     end
 
-    local side = cross(grip.up + (vec3(x.z, y.z, z.z) - grip.up) * amount, along)
+    local ux, uy, uz = gripUp.x * keep + xz * amount, gripUp.y * keep + ps * amount, gripUp.z * keep + zz * amount
+    local sx, sy, sz = uy * az - uz * ay, uz * ax - ux * az, ux * ay - uy * ax
 
-    along, side = along / #along, unit(side, grip.side)
+    length = sqrt(ax * ax + ay * ay + az * az)
+    ax, ay, az = ax / length, ay / length, az / length
+    length = sqrt(sx * sx + sy * sy + sz * sz)
 
-    local up = cross(along, side)
+    if length > 0.001 then
+        sx, sy, sz = sx / length, sy / length, sz / length
+    else
+        sx, sy, sz = grip.side.x, grip.side.y, grip.side.z
+    end
 
-    holdLeft(body, slot, along, side, up, vec3(
-        math.deg(math.asin(math.max(-1.0, math.min(side.z, 1.0)))),
-        math.deg(math.atan(-along.z, up.z)),
-        math.deg(math.atan(-side.x, side.y))
-    ))
+    ux, uy, uz = ay * sz - az * sy, az * sx - ax * sz, ax * sy - ay * sx
+
+    if slot.offsetHold ~= body.hold then
+        slot.offsetHold, slot.offset = body.hold, getHold(body, slot)
+    end
+
+    local offset = slot.offset
+    local ox, oy, oz = offset.x, offset.y, offset.z
+
+    AttachEntityToEntity(
+        slot.gun[1], ped, body.left[body.grip],
+        pivot.x + ax * ox + sx * oy + ux * oz, pivot.y + ay * ox + sy * oy + uy * oz, pivot.z + az * ox + sz * oy + uz * oz,
+        asin(max(-1.0, min(sz, 1.0))) * degrees, atan(-az, uz) * degrees, atan(-sx, sy) * degrees,
+        false, false, false, false, 2, true
+    )
 end
 
 local function carry(body, now)
@@ -1071,8 +1120,10 @@ local function check(serverId, body, now)
     local carries = (back and back.hash == selected) or (front and front.hash == selected) or (hand and hand.hash == selected)
     local held = carries and GetCurrentPedWeaponEntityIndex(ped) ~= 0
 
+    body.held = held
+
     if hand then
-        if now >= body.nextBusy then
+        if now >= body.nextBusy and not (held and (not body.own or Inventory.weaponEquipped)) then
             body.busy, body.nextBusy = isBusy(ped), now + body.pace.busy
         end
 
@@ -1100,7 +1151,9 @@ local function check(serverId, body, now)
         body.seen = now
     end
 
-    if carriedNow then
+    if carriedNow and body.own and body.carry and body.clip == body.carry then
+        body.seen, body.look = now, 0
+    elseif carriedNow then
         findClip(body, now)
     end
 
@@ -1182,9 +1235,7 @@ wake = function(body)
                 if watchedBodies[watched] and isMoving(watched) then
                     busy = true
                     steady(watched, now)
-                end
-
-                if watched.frames == 0 and not isMoving(watched) then
+                elseif watched.frames == 0 then
                     watchedBodies[watched] = nil
                 end
             end
@@ -1262,7 +1313,7 @@ local function publish()
     if key == published then return end
 
     published, hasGuns = key, next(guns) ~= nil
-    WatchSlingHidden()
+    UpdateSlingHidden()
     LocalPlayer.state:set('sling', hasGuns and guns or nil, true)
 
     for spot in pairs(items) do
@@ -1275,10 +1326,6 @@ local function publish()
         carried[serverId] = nil
         refresh(PlayerId(), serverId)
     end
-end
-
-HasSling = function ()
-    return hasGuns
 end
 
 IsSlingCarried = function (itemId)
@@ -1382,18 +1429,27 @@ for _, name in ipairs({ 'sling', 'slingHidden' }) do
     end)
 end
 
-local function canNap()
-    if Inventory.weaponEquipped then return false end
+local function getChecks(body)
+    if not body.own then return 1 end
+    if Inventory.weaponEquipped then return body.held and checksWhileDrawn or 1 end
 
-    for _, body in pairs(bodies) do
-        if not body.own or body.slots.hand then return false end
+    return body.slots.hand and 1 or checksPerNap
+end
 
-        for _, slot in pairs(body.slots) do
-            if slot.wantedGun or slot.wantedStrap then return false end
+local function rest(checks)
+    local step = hasGuns and checksWhileDrawn or checks
+
+    while checks > 0 do
+        Wait(min(step, checks) * checkInterval)
+        checks = checks - step
+
+        local now = GetGameTimer()
+
+        if hasGuns and now >= nextHidden then
+            nextHidden = now + hiddenInterval
+            UpdateSlingHidden()
         end
     end
-
-    return true
 end
 
 CreateThread(function()
@@ -1425,20 +1481,22 @@ CreateThread(function()
             end
 
             local now = GetGameTimer()
+            local left = checksPerScan - step + 1
+            local checks = step >= #players and left or 1
 
             for serverId, body in pairs(bodies) do
-                if body.frames == 0 and (not body.far or (step + serverId) % 2 == 0) then
+                if body.frames == 0 and now >= (body.nextCheck or 0) and (not body.far or (step + serverId) % 2 == 0) then
                     check(serverId, body, now)
+
+                    if body.own then
+                        body.nextCheck = now + getChecks(body) * checkInterval - checkInterval / 2
+                    end
                 end
+
+                checks = min(checks, getChecks(body))
             end
 
-            local checks = 1
-
-            if step >= #players and canNap() then
-                checks = next(bodies) and checksPerNap or checksPerScan - step + 1
-            end
-
-            Wait(checks * checkInterval)
+            rest(checks)
             step = step + checks
         end
 
