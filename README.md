@@ -10,6 +10,7 @@ Rifles hang on a 3D sling, a second rifle is carried in the left hand, and every
 - Rifles, shotguns, LMGs and snipers on the back, SMGs on the chest
 - 3D sling straps for male and female freemode peds that adjust to the clothes you wear
 - With two rifles, the last used one is carried in the left hand and the other hangs on the back
+- The rifle stays in the left hand while you use a pistol or stun gun
 - Carry poses for standing, walking, running and crouching
 - Animations for drawing, holstering, swapping and switching between slung weapons, with separate versions while moving
 - Magazines, scopes, suppressors, grips and luxury skins show on the slung weapon
@@ -166,6 +167,7 @@ The main options in `shared/sling.lua` are:
 | Option | What it does |
 | --- | --- |
 | `carry` | Carry the second rifle in the left hand. Set to `false` to only show the one on the back |
+| `oneHanded` | Weapon groups that can be used while the rifle stays in the left hand. Other weapons hide it |
 | `walk.aim` | Preferred direction of the barrel when the rifle is held without the carry pose, for male (`m`) and female (`f`) peds. A higher last number points it further up |
 | `distance` | How far away other players' weapons are shown, in meters |
 | `fade` | How fast the strap fades in and out, in milliseconds |

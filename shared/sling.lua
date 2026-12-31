@@ -1,5 +1,6 @@
 Config.sling = {
     carry = true,
+    oneHanded = { `GROUP_PISTOL`, `GROUP_STUNGUN` },
     crouched = `move_ped_crouched`,
     bone = 24818,
     hand = { bone = 28422, rot = vec3(-79.55, -42.47, -50.05), keep = 300 },

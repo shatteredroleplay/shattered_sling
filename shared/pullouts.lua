@@ -29,4 +29,5 @@ Config.pullouts = {
         swing = { time = 133, pos = vec3(0.0104, -0.1543, -0.1924), rot = vec3(13.31, 160.16, -7.01) },
     },
     ['front'] = { dict = 'sw_sling@weapon', clip = 'front_draw', time = 900, draw = 400, ready = 750, holster = { clip = 'front_holster', time = 933, stow = 500 } },
+    ['sidearm'] = { dict = 'sw_sling@weapon', clip = 'side_draw', time = 900, draw = 400, ready = 750, blend = 16.0, holster = { clip = 'side_holster', time = 933, stow = 500, settle = 400, blend = 16.0 } },
 }

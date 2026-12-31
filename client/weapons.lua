@@ -94,16 +94,21 @@ exports('draw', function (slot)
         action = selectWeapon(slot, item.name)
     end
 
-    local weapon = Config.weapons[item.name]
-    if not weapon then return nil end
-
     local ped = PlayerPedId()
-    local pullout = Config.pullouts[action or weapon.side]
+    local weapon = Config.weapons[item.name]
+    local sidearm = not weapon and not IsPedInAnyVehicle(ped, false) and IsSidearmOneHanded()
+    if not weapon and not sidearm then return nil end
+
+    local pullout = Config.pullouts[sidearm and 'sidearm' or action or weapon.side]
 
     if IsPedInAnyVehicle(ped, false) or not loadAnim(pullout.dict) then return 0 end
 
     local played = playAnim(ped, pullout.dict, pullout)
-    local draw = weapon.hand and played.draw or pullout.draw
+    local draw = weapon and weapon.hand and played.draw or pullout.draw
+
+    if sidearm then
+        UpdateSling(played.time)
+    end
 
     blockFiring(pullout.ready)
     Wait(draw)
@@ -113,19 +118,23 @@ end)
 
 exports('holster', function ()
     local slot, weapon = Inventory.weaponEquipped, Config.weapons[Inventory.weaponName]
-    if not slot or not weapon then return false end
-
     local ped = PlayerPedId()
+    local sidearm = slot and not weapon and not IsPedInAnyVehicle(ped, false) and IsSidearmOneHanded()
+    if not slot or not (weapon or sidearm) then return false end
 
     if IsPedInAnyVehicle(ped, false) or IsEntityDead(ped) or IsPedRagdoll(ped) then return true end
 
-    local pullout = Config.pullouts[IsSlingCarried(slot) and 'hand' or weapon.side]
+    local pullout = Config.pullouts[sidearm and 'sidearm' or IsSlingCarried(slot) and 'hand' or weapon.side]
     local holster = pullout.holster
 
     if not loadAnim(pullout.dict) then return true end
 
     playAnim(ped, pullout.dict, holster)
     settle = holster.settle
+
+    if sidearm then
+        UpdateSling(holster.time)
+    end
 
     if holster.stow > 0 then
         blockFiring(holster.stow)

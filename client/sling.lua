@@ -2,6 +2,7 @@ local sling = Config.sling
 local addon = Config.slingClothes or { clothes = {}, bulk = {} }
 local carrying = Config.pullouts.hand
 local poses = carrying.carry
+local sidearm = Config.pullouts.sidearm
 local sides = { 'back', 'front' }
 local spots = { 'back', 'front', 'hand' }
 local components = { 3, 4, 5, 7, 8, 9, 10, 11 }
@@ -31,6 +32,7 @@ local bodies = {}
 local watchedBodies = {}
 local watching = false
 local lastUsed = {}
+local oneHanded = {}
 local previous = nil
 local undo = nil
 local handItem = nil
@@ -52,6 +54,12 @@ local poseClips = {}
 
 for _, clip in pairs(poses) do
     poseClips[clip] = true
+end
+
+if sidearm then
+    for _, clip in ipairs({ sidearm.clip, sidearm.holster.clip }) do
+        leftClips[#leftClips + 1], poseClips[clip] = clip, true
+    end
 end
 
 local directions = {}
@@ -79,6 +87,10 @@ local function getMoves(names)
     end
 
     return moves
+end
+
+for _, group in ipairs(sling.oneHanded or {}) do
+    oneHanded[group & 0xFFFFFFFF] = true
 end
 
 local draws = getMoves({ 'back' })
@@ -649,12 +661,21 @@ local function isBusy(ped)
     return false
 end
 
+local function isOneHanded(weapon)
+    return oneHanded[GetWeapontypeGroup(weapon) & 0xFFFFFFFF] == true
+end
+
+local function isSidearmDrawn()
+    return Inventory.weaponName ~= nil and not Config.weapons[Inventory.weaponName] and isOneHanded(GetHashKey(Inventory.weaponName))
+end
+
 local function isCarried(body, selected)
     local back = body.slots.back
 
-    if body.busy or (body.own and Inventory.weaponEquipped and Inventory.weaponEquipped ~= handItem) then return false end
+    if body.busy then return false end
+    if body.own and Inventory.weaponEquipped and Inventory.weaponEquipped ~= handItem then return isSidearmDrawn() end
 
-    return selected == unarmed or selected == body.slots.hand.hash or (back ~= nil and selected == back.hash)
+    return selected == unarmed or selected == body.slots.hand.hash or (back ~= nil and selected == back.hash) or isOneHanded(selected)
 end
 
 local function findClip(body, now)
@@ -965,7 +986,7 @@ local function carry(body, now)
 
     body.nextCarry = now + checkInterval
 
-    if body.busy or Inventory.weaponEquipped or isPerforming(ped) then
+    if body.busy or (Inventory.weaponEquipped and not isSidearmDrawn()) or isPerforming(ped) then
         stopCarry(body)
         return
     end
@@ -1319,11 +1340,21 @@ IsSlingCarried = function (itemId)
     return handItem ~= nil and handItem == itemId
 end
 
+IsSidearmOneHanded = function ()
+    local body = getOwnBody()
+
+    return sidearm ~= nil and handItem ~= nil and body ~= nil and not body.busy and isSidearmDrawn()
+end
+
 UpdateSling = function (settle)
     local body, serverId = getOwnBody()
     if not body then return end
 
     local now = GetGameTimer()
+
+    if settle then
+        body.carry = nil
+    end
 
     body.nextCarry = settle and now + settle or 0
     check(serverId, body, now)
